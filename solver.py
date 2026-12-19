@@ -1,3 +1,4 @@
+import math
 from collections import Counter
 
 
@@ -5,60 +6,76 @@ def tr_upper(text: str) -> str:
     return text.replace("i", "İ").replace("ı", "I").upper()
 
 
-def load_words(path: str = "kelimeler.txt") -> list[str]:
-    with open(path, "r", encoding="utf-8") as f:
-        words = [tr_upper(line.strip()) for line in f if line.strip()]
-    return [w for w in words if len(w) == 5]
+def load_words(filepath: str) -> list[str]:
+    words = []
+    with open(filepath, "r", encoding="utf-8") as f:
+        for line in f:
+            w = tr_upper(line.strip())
+            if len(w) == 5 and w.isalpha():
+                words.append(w)
+    # Tekrar edenleri temizle, sırayı koru
+    return list(dict.fromkeys(words))
 
 
 def get_feedback(guess: str, target: str) -> str:
-    """Bir tahminin hedef kelimeye gore G/Y/B sonucunu uretir."""
+    """Tahmin ile hedef kelime arasındaki renk çıktısını (G/Y/B) hesaplar."""
     result = ["B"] * 5
-    remaining = Counter(target)
+    target_chars = list(target)
 
-    # Once yesiller
+    # Önce tam eşleşmeleri (Yeşil - G) işaretle
     for i in range(5):
         if guess[i] == target[i]:
             result[i] = "G"
-            remaining[guess[i]] -= 1
+            target_chars[i] = None
 
-    # Sonra sarilar
+    # Sonra yeri yanlış olanları (Sarı - Y) işaretle
     for i in range(5):
-        if result[i] == "B" and remaining[guess[i]] > 0:
+        if result[i] == "B" and guess[i] in target_chars:
             result[i] = "Y"
-            remaining[guess[i]] -= 1
+            target_chars[target_chars.index(guess[i])] = None
 
     return "".join(result)
 
 
-def filter_words(words: list[str], guess: str, feedback: str) -> list[str]:
-    """Verilen tahmin ve G/Y/B sonucuna uyan kelimeleri tutar."""
-    return [w for w in words if get_feedback(guess, w) == feedback]
+def filter_words(candidates: list[str], guess: str, feedback: str) -> list[str]:
+    """Verilen geri bildirime uyan aday kelimeleri tutar."""
+    return [w for w in candidates if get_feedback(guess, w) == feedback]
 
 
-def pick_best_word(words: list[str]) -> str:
-    """Kalan adaylar icinde farkli harf frekansi en yuksek kelimeyi secer."""
-    if not words:
-        raise ValueError("Aday kelime kalmadi.")
-    if len(words) <= 2:
-        return words[0]
+def calculate_entropy(guess: str, candidates: list[str]) -> float:
+    """Bir tahminin aday havuzunu ortalama kaç bit bilgiyle böldüğünü hesaplar."""
+    total = len(candidates)
+    pattern_counts = Counter(get_feedback(guess, target) for target in candidates)
 
-    freq = Counter(ch for w in words for ch in set(w))
-    return max(words, key=lambda w: sum(freq[ch] for ch in set(w)))
+    entropy = 0.0
+    for count in pattern_counts.values():
+        p = count / total
+        entropy -= p * math.log2(p)
+    return entropy
 
 
-if __name__ == "__main__":
-    candidates = load_words()
-    print(f"Yuklenen kelime sayisi: {len(candidates)}")
+def pick_best_word(candidates: list[str], all_words: list[str] | None = None) -> str:
+    """Entropi hesabı ile en çok bilgi veren kelimeyi seçer."""
+    if not candidates:
+        return ""
+    if len(candidates) <= 2:
+        return candidates[0]
 
-    for step in range(1, 7):
-        guess = "KALEM" if step == 1 and "KALEM" in candidates else pick_best_word(candidates)
-        print(f"\n[{step}. Tahmin] -> {guess}")
-        fb = input("Sonucu gir (ornek: BYGBB - G:yesil, Y:sari, B:gri): ").strip().upper()
+    # Performans için aday sayısı çok fazlaysa önce sadece adaylar arasından en iyisini seç
+    # Aday sayısı 150'nin altındaysa daha fazla bilgi almak için tüm sözlükten de eleme kelimesi dene
+    search_pool = candidates if len(candidates) > 150 or not all_words else all_words
 
-        if fb == "GGGGG":
-            print(f"Bulundu: {guess} ({step} hamlede)")
-            break
+    best_word = candidates[0]
+    best_score = -1.0
 
-        candidates = filter_words(candidates, guess, fb)
-        print(f"Kalan aday sayisi: {len(candidates)}")
+    for guess in search_pool:
+        score = calculate_entropy(guess, candidates)
+        # Eşit entropide doğrudan cevabın kendisi olabilecek (candidates içindeki) kelimeye küçük avantaj ver
+        if guess in candidates:
+            score += 0.001
+
+        if score > best_score:
+            best_score = score
+            best_word = guess
+
+    return best_word
